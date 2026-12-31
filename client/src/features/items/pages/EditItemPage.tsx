@@ -1,31 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
-import L from 'leaflet';
+import { MapContainer, TileLayer, Marker } from 'react-leaflet';
 import Swal from 'sweetalert2';
 import api from '../../../services/api';
 import LocationSelector, { LocationState } from '../components/LocationSelector';
-import 'leaflet/dist/leaflet.css';
 import PageNavigation from '../../../components/common/PageNavigation';
-
-import icon from 'leaflet/dist/images/marker-icon.png';
-import iconShadow from 'leaflet/dist/images/marker-shadow.png';
-let DefaultIcon = L.icon({
-    iconUrl: icon,
-    shadowUrl: iconShadow,
-    iconAnchor: [12, 41]
-});
-L.Marker.prototype.options.icon = DefaultIcon;
-
-const MapClickHandler = ({ setPosition }: { setPosition: (pos: [number, number]) => void }) => {
-  useMapEvents({
-    click(e) {
-      setPosition([e.latlng.lat, e.latlng.lng]);
-    },
-  });
-  return null;
-};
+import { useOwnershipProofs } from '../hooks/useOwnershipProofs';
+import { buildItemFormData } from '../utils/itemFormData';
+import MapClickHandler from '../components/MapClickHandler';
+import { reverseGeocode } from '../utils/reportLocation';
 
 const EditItemPage: React.FC = () => {
   const { itemId } = useParams<{ itemId: string }>();
@@ -50,34 +34,10 @@ const EditItemPage: React.FC = () => {
   });
 
   // Digital Proof of Ownership Composition State
-  const [ownershipProofs, setOwnershipProofs] = useState<{ proofType: string; customLabel: string; proofValue: string }[]>([]);
-  const [newProofType, setNewProofType] = useState('serialNumber');
-  const [newCustomLabel, setNewCustomLabel] = useState('');
-  const [newProofValue, setNewProofValue] = useState('');
-
-  const handleAddProof = () => {
-    if (!newProofValue.trim()) {
-      Swal.fire({ icon: 'warning', title: 'Value required', text: 'Please enter a value or description for this proof.', confirmButtonColor: '#800000' });
-      return;
-    }
-    if (newProofType === 'custom' && !newCustomLabel.trim()) {
-      Swal.fire({ icon: 'warning', title: 'Label required', text: 'Please enter a custom label name.', confirmButtonColor: '#800000' });
-      return;
-    }
-
-    setOwnershipProofs((prev) => [
-      ...prev,
-      {
-        proofType: newProofType,
-        customLabel: newProofType === 'custom' ? newCustomLabel.trim() : '',
-        proofValue: newProofValue.trim()
-      }
-    ]);
-
-    // reset composition states
-    setNewProofValue('');
-    setNewCustomLabel('');
-  };
+  const {
+    ownershipProofs, setOwnershipProofs, newProofType, setNewProofType,
+    newCustomLabel, setNewCustomLabel, newProofValue, setNewProofValue, handleAddProof,
+  } = useOwnershipProofs();
 
   // Fetch the item data on load
   useEffect(() => {
@@ -123,7 +83,7 @@ const EditItemPage: React.FC = () => {
     };
 
     if (itemId) fetchItem();
-  }, [itemId, navigate]);
+  }, [itemId, navigate, setOwnershipProofs]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -131,31 +91,7 @@ const EditItemPage: React.FC = () => {
 
   React.useEffect(() => {
     if (mapPosition) {
-      const fetchLocation = async () => {
-        try {
-          const response = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${mapPosition[0]}&lon=${mapPosition[1]}`, {
-            headers: {
-              'User-Agent': 'LostAndFoundApp/1.0'
-            }
-          });
-          const data = await response.json();
-          if (data && data.address) {
-            let province = data.address.state || '';
-            let district = data.address.state_district || data.address.county || '';
-            let city = data.address.city || data.address.town || data.address.village || data.address.suburb || '';
-
-            // Clean up mapping strings to match locations.ts format
-            province = province.replace(' Province', '').trim();
-            district = district.replace(' District', '').trim();
-
-            setExternalLocation({ province, district, city });
-          }
-        } catch (error) {
-          console.error("Reverse geocoding failed", error);
-        }
-      };
-      // 500ms debounce to prevent spamming the Nominatim API while clicking rapidly
-      const timeout = setTimeout(fetchLocation, 500);
+      const timeout = setTimeout(() => reverseGeocode(mapPosition, setExternalLocation), 500);
       return () => clearTimeout(timeout);
     }
   }, [mapPosition]);
@@ -176,19 +112,9 @@ const EditItemPage: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      const data = new FormData();
-      Object.entries(formData).forEach(([key, value]) => data.append(key, value));
-      data.append('province', location.province);
-      data.append('district', location.district);
-      data.append('city', location.city);
-      data.append('ownershipProofs', JSON.stringify(ownershipProofs));
-
-      if (mapPosition) {
-        data.append('latitude', mapPosition[0].toString());
-        data.append('longitude', mapPosition[1].toString());
-      }
-
-      if (imageFile) data.append('image', imageFile);
+      const data = buildItemFormData({
+        mode: 'edit', fields: formData, location, mapPosition, imageFile, proofs: ownershipProofs,
+      });
 
       await api.put(`/items/${itemId}`, data, {
         headers: { 'Content-Type': 'multipart/form-data' }

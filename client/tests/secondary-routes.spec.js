@@ -36,4 +36,17 @@ test('a direct link loads the dashboard for a signed-in admin', async ({ page })
 
   await page.goto('/admin');
   await expect(page.getByRole('heading', { name: 'System Administration' })).toBeVisible();
+  await page.route('**/api/admin/items**', route => route.fulfill({
+    json: { items: [], totalPages: 1, totalItems: 0 },
+  }));
+  await page.route('**/api/admin/users**', route => route.fulfill({
+    json: { users: [], totalPages: 1, totalUsers: 0 },
+  }));
+  const posts = page.getByRole('button', { name: 'Post Control & Moderation', exact: true });
+  await posts.click();
+  await page.getByPlaceholder('Search posts...').fill('wallet');
+  await page.getByRole('button', { name: 'User Management', exact: true }).click();
+  await page.getByPlaceholder('Search user by name or email...').fill('demo');
+  await posts.click();
+  await expect(page.getByPlaceholder('Search posts...')).toHaveValue('wallet');
 });
