@@ -31,6 +31,37 @@ async function expectKarma(page, points) {
   await menu.getByRole('button', { name: 'Close menu' }).click();
 }
 
+test('chat keeps a rejected draft and delivers an accepted message once to both participants', async ({
+  browser, page: finder, baseURL,
+}) => {
+  const owner = await browser.newPage({ baseURL, serviceWorkers: 'block' });
+  try {
+    await Promise.all([allowLocalRequests(finder), allowLocalRequests(owner)]);
+    await signIn(owner, 'demo_owner', finderId);
+    await signIn(finder, 'demo_finder', ownerId);
+    const draft = finder.getByRole('textbox', { name: 'Message', exact: true });
+    const oversized = 'x'.repeat(2001);
+    await draft.fill(oversized);
+    await draft.press('Enter');
+    await expect(finder.getByText('Message must contain 1–2000 characters.')).toBeVisible();
+    await expect(draft).toHaveValue(oversized);
+
+    const message = 'I can return the item this afternoon.';
+    await draft.fill(message);
+    await draft.press('Shift+Enter');
+    await expect(draft).toHaveValue(message + '\n');
+    await finder.getByRole('button', { name: 'Send message' }).click();
+    await expect(draft).toBeEmpty();
+    for (const page of [finder, owner]) {
+      await expect(page.getByRole('main').getByText(message, { exact: true })).toHaveCount(1);
+    }
+    await owner.reload();
+    await expect(owner.getByRole('main').getByText(message, { exact: true })).toHaveCount(1);
+  } finally {
+    await owner.close();
+  }
+});
+
 test('the finder and owner verify and return an item with one karma award', async ({
   browser, page: finder, baseURL,
 }) => {
